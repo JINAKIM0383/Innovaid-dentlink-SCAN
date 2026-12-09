@@ -938,7 +938,16 @@ const CLOUD = {
   url: 'https://ribiasbuaftbrtpzcffi.supabase.co',
   key: 'sb_publishable_VRv2DLYubzJtmOhzk_X5gA_SF_hpxvc',
 };
-const CLOUD_ON = !!(CLOUD.url && CLOUD.key);
+// ── 데모 모드 (?demo=true) ──
+// 발표·화면 시연용. 서버에 연결하지 않고, 어떤 저장(localStorage 포함)도 하지 않으며, 화면 메모리의 가상 데이터만 보여준다.
+// 실제 측정값이 아니므로 상단에 가상 데이터 표시가 항상 떠 있고 숨길 수 없다. 내보내기(CSV·백업)도 막는다.
+const DEMO_MODE = new URLSearchParams(location.search).get('demo') === 'true';
+if (DEMO_MODE) {
+  Storage.prototype.setItem = function () {};
+  Storage.prototype.removeItem = function () {};
+  Storage.prototype.getItem = function () { return null; };
+}
+const CLOUD_ON = !DEMO_MODE && !!(CLOUD.url && CLOUD.key);
 const CLOUD_SESSION_KEY = 'dentlink_cloud_session';
 let cloudSession = null;
 let cloudSynced = {};
@@ -3605,6 +3614,7 @@ async function kpiDelEval(id) {
   kpiSave('evals'); renderKpi();
 }
 function exportKpiCsv() {
+  if (DEMO_MODE) { alert('데모 모드의 가상 데이터는 내보낼 수 없습니다.'); return; }
   const K = computeKpis(WF.orders, kpiCfg);
   const lines = [['지표','측정 정의','Before','현재(After)','표본','변화','목표','상태']];
   K.rows.forEach(r => lines.push([r.name, r.def, r.before, r.valueText, r.count, r.change, r.target, r.status === 'ok' ? '달성' : r.status === 'fail' ? '미달' : '데이터 부족']));
@@ -3633,6 +3643,7 @@ function toggleLogHistory(idx) {
 // 데이터 연속성을 확보할 수 있음. (규칙 가중치는 이미 localStorage로
 // 영속화되지만, 판단이력 자체는 그렇지 않았음 — 이 공백을 메움.)
 function exportSessionBackup() {
+  if (DEMO_MODE) { alert('데모 모드의 가상 데이터는 내보낼 수 없습니다.'); return; }
   if (!WF.orders.length) { alert('\uBC31\uC5C5\uD560 \uB370\uC774\uD130\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uD310\uB2E8\uC744 \uBA3C\uC800 \uC2E4\uD589\uD574\uC8FC\uC138\uC694.'); return; }
   const backup = {
     exportedAt: new Date().toISOString(),
@@ -3688,6 +3699,7 @@ function importSessionBackup(file) {
 }
 
 function exportLogCsv() {
+  if (DEMO_MODE) { alert('데모 모드의 가상 데이터는 내보낼 수 없습니다.'); return; }
   if (!WF.orders.length) { alert('\uB0B4\uBCF4\uB0BC \uD310\uB2E8 \uC774\uB825\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.'); return; }
   const headers = ['\uC0DD\uC131\uC77C\uC2DC','\uC8FC\uBB38\uBC88\uD638','\uCE74\uD14C\uACE0\uB9AC','RxEngine\uD310\uC815','\uB9AC\uC2A4\uD06C\uC810\uC218','\uBD84\uAE30\uACB0\uACFC','\uC6CC\uD06C\uD50C\uB85C\uC6B0\uC0C1\uD0DC','\uC7AC\uC81C\uC791\uD69F\uC218','\uB0A9\uAE30(\uC77C)','\uAE30\uACF5\uC0AC\uD310\uB2E8','\uC5D4\uC9C4\uB300\uBE44','\uD310\uB2E8\uBA54\uBAA8','\uC8FC\uBB38\uC811\uC218\uC77C','\uD76C\uB9DD\uBC30\uC1A1\uC77C','\uC608\uC0C1\uCD9C\uACE0\uC77C','\uCE74\uD14C\uACE0\uB9AC\uBA85','\uC0C1\uD488\uBA85/\uC635\uC158','\uCE58\uC544\uBC88\uD638(FDI)','\uC720\uB2DB\uC218','\uC7AC\uD310\uB2E8\uD69F\uC218','\uCC98\uB9AC\uC2DC\uAC04(\uCD08)','\uC5D4\uC9C4\uCC98\uB9AC(ms)','\uC9C0\uD45C\uC81C\uC678'];
   const rows = [...WF.orders].sort((a,b)=> new Date(b.createdAt)-new Date(a.createdAt));
@@ -4834,10 +4846,49 @@ function renderZoomedMesh(canvas, triangles, center, radius) {
 }
 
 initDefectGrid();
+
+// ── 데모 모드 가상 데이터 생성 (화면 메모리 전용) ──
+function demoInit() {
+  document.title = '[데모·가상 데이터] ' + document.title;
+  const bar = document.createElement('div');
+  bar.id = 'demoBanner';
+  bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#222;color:#fff;font:700 14px/1.4 sans-serif;padding:8px 12px;text-align:center;';
+  bar.innerHTML = '⚠ 데모 모드 — 화면 시연용 가상 데이터입니다. 실제 측정값이 아니며, 실제 서버 데이터는 사용하거나 변경하지 않습니다. <a href="' + location.pathname + '" style="color:#fff;margin-left:10px;text-decoration:underline;">데모 끄기</a>';
+  document.body.appendChild(bar);
+  document.body.style.paddingTop = '40px';
+  // 처리 시간: 30건 평균 22.4초 (합계 672초)
+  const secs = [18.2,24.5,21.0,27.3,16.8,23.9,25.1,19.4,22.7,26.0,20.3,17.5,24.8,22.2,28.0,19.9,23.3,21.6,25.7,18.8,22.9,24.1,20.8,26.5,17.2,23.6,21.9,27.0,19.1,0];
+  secs[29] = Math.round((672 - secs.slice(0, 29).reduce((a, b) => a + b, 0)) * 10) / 10;
+  const cats = ['crown_bridge','crown_bridge','implant_crown','crown_bridge','night_guard'];
+  const orders = [];
+  for (let i = 0; i < 30; i++) {
+    const branch = i < 24 ? 'AUTO' : i < 29 ? 'REVIEW_NEEDED' : 'EXCEPTION';
+    const verdict = branch === 'AUTO' ? 'PROCEED' : branch === 'REVIEW_NEEDED' ? 'REVIEW' : 'RESCAN';
+    const day = new Date(2026, 10, 2 + Math.floor(i * 31 / 30), 9 + (i % 8), (i * 7) % 60);
+    const at = day.toISOString();
+    const hist = [{state: branch === 'EXCEPTION' ? 'EXCEPTION' : 'NEW', at, note: '초기 생성'}];
+    if (branch === 'EXCEPTION') hist.push({state: 'COMPLETED', at, note: '데모 데이터'});
+    else hist.push({state: 'COMPLETED', at, note: '데모 데이터'});
+    orders.push({
+      id: 'DEMO-' + String(i + 1).padStart(3, '0'), demo: true,
+      cat: cats[i % cats.length], days: '10', remakeCount: 0,
+      rxVerdict: verdict, rxScore: branch === 'AUTO' ? 8 : branch === 'REVIEW_NEEDED' ? 30 : 70,
+      branchResult: branch, triggeredBy: '스캔 품질 자동 분기',
+      state: 'COMPLETED', history: hist, createdAt: at, lastJudgedAt: at,
+      finalDecision: null, pastJudgments: [], handlingSec: secs[i], engineMs: 3000 + (i * 137) % 2500,
+      teeth: String(11 + (i % 7)), units: 1, receivedAt: at.slice(0, 10),
+      scanFiles: [{name: 'demo_scan_' + (i + 1) + '.stl', label: 'upper', score: 96, verdict: 'PROCEED'}],
+    });
+  }
+  WF.orders = orders;
+  kpiCfg = {baseline: null, evals: [], pilot: {start: '2026-10-13'}};
+  renderJudgmentLog();
+}
+
 (function initPilot(){
   const t = new Date();
   document.getElementById('submittedAt').value = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
-  if (CLOUD_ON) cloudInit(); else loadWF();
+  if (DEMO_MODE) demoInit(); else if (CLOUD_ON) cloudInit(); else loadWF();
   updateTopbarStats();
 })();
 </script>
