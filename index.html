@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Dentlink Rx 판단 엔진 v2.3.2</title>
+<title>Dentlink Rx 판단 엔진 v2.4.0</title>
 <style>
   @media (prefers-reduced-motion: reduce){ *{animation:none!important; transition:none!important;} }
   :root{
@@ -613,7 +613,7 @@
         <span class="sb-logo">Dentlink Ops</span>
         <span class="sb-badge">통합</span>
       </div>
-      <div class="sb-ver">v2.3.2</div>
+      <div class="sb-ver">v2.4.0</div>
     </div>
     <nav class="sb-nav">
       <div class="sb-sec">
@@ -1141,7 +1141,7 @@ async function cloudInit() {
 }
 
 // ══════════════════════════════════════════════════════════════
-// Dentlink Rx 판단 엔진 v2.3.2 — Python decision_engine.py /
+// Dentlink Rx 판단 엔진 v2.4.0 (개선 규칙 적용 2026-12-09; 1차 측정=v2.3.2) — Python decision_engine.py /
 // confidence.py / rules.py를 그대로 이식. 로직·상수 전부 동일.
 // ══════════════════════════════════════════════════════════════
 
@@ -2324,7 +2324,7 @@ const RX_RULES = [
 ];
 
 const RX_VERDICT_META = {
-  PROCEED: {cls:'proceed', headline:'자동 진행 — 위험도가 낮습니다', sub:'제작 진행을 자동 승인합니다.'},
+  PROCEED: {cls:'proceed', headline:'이상 없음 — 위험도가 낮습니다', sub:'AI 선판단은 참고값입니다. 기공사가 확인한 뒤 진행 여부를 결정해주세요.'},
   REVIEW:  {cls:'review',  headline:'검토 필요 — 위험 요소 발견', sub:'운영 담당자가 검토 후 진행하세요.'},
   RESCAN:  {cls:'rescan',  headline:'재스캔 요청 — 심각한 문제 있음', sub:'치과에 재스캔을 요청하세요.'},
 };
@@ -2440,7 +2440,7 @@ const STATES = {
 const BRANCH_RULES = [
   {id:'r1', name:'스캔 품질 자동 분기', wc:'hi',
    desc:'스캔 파일 품질에 따라 진행/재스캔 자동 결정',
-   fn:d => d.qual==='missing'||d.qual==='broken'||d.qual==='poor' ? 'EXCEPTION' : d.qual==='partial' ? 'REVIEW_NEEDED' : 'AUTO'},
+   fn:d => d.qual==='missing'||d.qual==='broken' ? 'EXCEPTION' : (d.qual==='poor'||d.qual==='partial') ? 'REVIEW_NEEDED' : 'AUTO'},  // v2.4.0: poor는 RxEngine이 진행으로 본 사례가 제작에 문제없어 '예외'→'검토 필요'로 조정
   {id:'r2', name:'재제작 이력 분기', wc:'hi',
    desc:'재제작 2회 이상은 자동으로 예외 처리',
    fn:d => d.remake==='2' ? 'EXCEPTION' : d.remake==='1' ? 'REVIEW_NEEDED' : 'AUTO'},
@@ -2604,9 +2604,12 @@ function mapScanScoreToQual(score) {
   // 찍은 숫자였음을 인정하고, 최소한 'good' 기준만 실측 근거대로
   // 좁혀서 과신을 줄인다. partial/poor/missing 경계는 여전히 추정치.
   if (score == null) return 'missing';
-  if (score >= 90) return 'good';      // 실측(10/12): 정상 스캔 93.4~100점. 구멍 5mm 이상은 별도 하드블록이 차단
-  if (score >= 70) return 'partial';   // 미검증 구간 (실사례 없음)
-  if (score >= 40) return 'poor';      // 66.7점 결함사례가 이 구간에 해당
+  // v2.4.0 (2026-12-09): 1차 측정(일반 주문 30건)에서 점수 66~86점 스캔으로 제작이 문제없이 끝난 사례가
+  // 다수 확인돼 구간을 조정함. 확인된 결함사례(66.7점)는 'partial'(검토) 구간에 남겨 사람이 확인하게 함.
+  // 이 구간은 1차 측정 결과를 본 뒤 정한 값이므로, 신규 주문으로 별도 검증(2차 측정)이 필요함.
+  if (score >= 70) return 'good';
+  if (score >= 55) return 'partial';
+  if (score >= 40) return 'poor';
   return 'broken';                     // 점수 40 미만. 파일은 있으나 품질이 매우 낮음('파일 없음'은 파일이 없을 때만)
 }
 
@@ -2738,7 +2741,7 @@ const SCAN_LABEL_TEXT = {upper:'상악', lower:'하악', bite:'교합(바이트)
 // 파일명으로 상악/하악/교합 구분 (실사례 UpperJawScan.stl / LowerJawScan.stl / BiteScan2.stl 기준).
 // 이름만으로 못 맞히는 경우가 있어 업로드 후 직접 바꿀 수 있게 함.
 function detectScanLabel(name) {
-  if (/bite|바이트|교합/i.test(name)) return 'bite';
+  if (/bite|바이트|교합|occlu|total ?jaw/i.test(name)) return 'bite';   // v2.4.0: occlusion·TotalJaw(상하악 합본)도 교합 참고용으로 분류 (1차 측정에서 이런 파일이 불량 스캔으로 잘못 계산됨)
   if (/upper|maxill|상악/i.test(name)) return 'upper';
   if (/lower|mandib|하악/i.test(name)) return 'lower';
   return 'unknown';
@@ -3113,6 +3116,12 @@ function runEngine() {
   // (바이트 하드블록은 '교합 스캔만 올라온 경우'를 막기 위한 규칙이므로).
   const files = scanFiles.filter(f => f.status === 'ok' || f.status === 'error');
   const hasArchScan = files.some(f => f.status === 'ok' && !f.isBite);
+  // 보철 대상 악궁(치아번호에서 판별)과 다른 악궁의 스캔 = 대합(반대 악궁) 스캔 → 참고용.
+  // 상악 보철을 만드는데 하악 스캔이 나쁘더라도, 상악 스캔이 괜찮으면 종합 판정은 상악 스캔을 따른다.
+  const targetArches = new Set(toothNumbers.map(archOfFdi));
+  const isAntag = f => !!f && !f.isBite && (f.label === 'upper' || f.label === 'lower') && targetArches.size > 0 && !targetArches.has(f.label);
+  const hasTargetScan = files.some(f => !f.isBite && !isAntag(f));
+  const targetArchName = [...targetArches].map(a => a === 'upper' ? '상악' : '하악').join('·');
   const judge = entry => {
     const a = entry && entry.status === 'ok' ? entry.analysis : null;
     const d = {...baseD, qual: a ? mapScanScoreToQual(a.score) : 'missing'};  // 2026-10-07: 파일 없으면 슬라이더 기본값이 아니라 '없음'으로 판단
@@ -3121,20 +3130,14 @@ function runEngine() {
       rx.verdict = 'RESCAN'; rx.readFailed = entry.error || '알 수 없는 오류';
     } else {
       applyBiteHardBlock(rx, d, !!(entry && entry.isBite) && !hasArchScan);
-      // 반대 악궁(대합) 스캔: 치아번호가 입력됐고 이 파일의 악궁에 보철 대상 치아가 하나도 없으면,
-      // 구멍이 보철 부위와 무관할 가능성이 높아 "제작 불가"로 자동 차단하지 않고 점수 판정(검토)에 맡긴다.
-      const antagonist = !!(entry && (entry.label === 'upper' || entry.label === 'lower') && toothNumbers.length
-        && !toothNumbers.some(n => archOfFdi(n) === entry.label));
-      if (antagonist) {
-        const mh = a && a.metrics && a.metrics.holeRegions && a.metrics.holeRegions.length
-          ? Math.max(...a.metrics.holeRegions.map(h => h.physicalSize || 0)) : 0;
-        if (mh >= 5) rx.holeAntagonist = Math.round(mh * 10) / 10;
-      } else {
-        applyHoleSizeHardBlock(rx, a);
-      }
+      // 보철 대상 악궁의 스캔이 하나도 없고 반대 악궁 스캔만 올라온 경우 → 디자인 불가
+      if (isAntag(entry) && !hasTargetScan) { rx.verdict = 'RESCAN'; rx.archMissing = targetArchName; }
+      applyHoleSizeHardBlock(rx, a);
       applyNoScanHardBlock(rx, a);
     }
-    return {entry, rxD: d, rx, branch: evaluateBranch(d), supplementary: !!(entry && entry.status === 'ok' && entry.isBite && hasArchScan)};
+    const refBite = !!(entry && entry.status === 'ok' && entry.isBite && hasArchScan);
+    const refAntag = !!(entry && isAntag(entry) && hasTargetScan);
+    return {entry, rxD: d, rx, branch: evaluateBranch(d), supplementary: refBite || refAntag, refKind: refBite ? 'bite' : refAntag ? 'antagonist' : null};
   };
   const judgments = files.length ? files.map(judge) : [judge(null)];
 
@@ -3166,14 +3169,16 @@ function runEngine() {
     productOption: document.getElementById('productOption').value.trim() || null,
     teeth: toothNumbers.join(','),
     units: parseInt(rxD.units),
-    engineReason: rxResult.biteForced ? 'bite' : rxResult.holeSizeForced ? 'hole' : rxResult.noScanForced ? 'noscan' : null,
+    engineReason: rxResult.archMissing ? 'arch' : rxResult.biteForced ? 'bite' : rxResult.holeSizeForced ? 'hole' : rxResult.noScanForced ? 'noscan' : null,
     // 성과지표용 시간 기록: 입력 시작→판단 실행(초), 엔진 처리(스캔 분석+규칙 판단, ms)
     handlingSec: inputStartedAt ? Math.round((Date.now() - inputStartedAt) / 100) / 10 : null,
+    ruleVersion: 'v2.4.0',
     engineMs: Math.round(performance.now() - _engT0 + scanFiles.reduce((a, f) => a + (f.ms || 0), 0)),
     // 파일별 판단 요약 (원본 스캔은 저장하지 않고 이름·구분·점수·판정만 기록)
     scanFiles: judgments.filter(j => j.entry).map(j => ({
       name: j.entry.name, label: j.entry.label,
       score: j.entry.analysis ? j.entry.analysis.score : null,
+      maxHole: (j.entry.analysis && j.entry.analysis.metrics && j.entry.analysis.metrics.holeRegions && j.entry.analysis.metrics.holeRegions.length) ? Math.round(Math.max(...j.entry.analysis.metrics.holeRegions.map(h => h.physicalSize || 0))*10)/10 : 0,
       verdict: j.supplementary ? 'REF' : j.rx.verdict,
     })),
   };
@@ -3631,7 +3636,7 @@ function exportSessionBackup() {
   if (!WF.orders.length) { alert('\uBC31\uC5C5\uD560 \uB370\uC774\uD130\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uD310\uB2E8\uC744 \uBA3C\uC800 \uC2E4\uD589\uD574\uC8FC\uC138\uC694.'); return; }
   const backup = {
     exportedAt: new Date().toISOString(),
-    version: 'dentlink_engine_app v2.3.2',
+    version: 'dentlink_engine_app v2.4.0',
     orders: WF.orders,
     ruleWeightOverrides: rxWeightOverrides,
     kpi: kpiCfg,
@@ -3959,6 +3964,8 @@ function rxMetaOf(rxResult) {
     ? {cls:'rescan', headline:'제작 불가 — 파일을 읽을 수 없음', sub:`스캔 파일 분석에 실패했습니다(${rxResult.readFailed}). 파일을 확인하고 다시 올려주세요.`}
     : rxResult.noScanForced
     ? {cls:'rescan', headline:'제작 불가 — 스캔 파일 없음', sub:'스캔 파일이 업로드되지 않았습니다. 파일을 올린 뒤 다시 실행해주세요.'}
+    : rxResult.archMissing
+    ? {cls:'rescan', headline:`제작 불가 — ${rxResult.archMissing} 스캔 없음`, sub:`입력한 보철 대상 치아는 ${rxResult.archMissing}에 있는데, 올라온 스캔은 반대 악궁뿐입니다. ${rxResult.archMissing} 스캔을 올려주세요. (파일 구분이 잘못 인식됐다면 파일 옆 드롭다운에서 바꿔주세요)`}
     : rxResult.biteForced
     ? {cls:'rescan', headline:'제작 불가 — 교합면 확인 불가', sub:'상하악 맞물림으로 교합면을 확인할 수 없어 디자인이 불가능합니다. 재스캔이 반드시 필요합니다.'}
     : rxResult.holeSizeForced
@@ -4002,13 +4009,10 @@ function buildRuleListHtml(rxResult) {
 function buildScanBodyHtml(j, tctx, orderNum, sfx) {
   const a = j.entry && j.entry.status === 'ok' ? j.entry.analysis : null;
   const arch = j.entry ? j.entry.label : null;
-  if (j.supplementary) {
+  if (j.supplementary && j.refKind !== 'antagonist') {
     return buildOverviewSection(a, sfx) + buildInspectionGuide(a);
   }
-  const antNote = j.rx.holeAntagonist
-    ? `<div class="tooth-loc-note"><b>대합(반대 악궁) 스캔의 구멍 ${j.rx.holeAntagonist}mm</b> — 입력한 보철 대상 치아는 ${arch === 'upper' ? '하악' : '상악'}에 있고 이 파일은 반대편 악궁입니다. 구멍이 보철 부위와 무관할 가능성이 높아 자동으로 "제작 불가" 처리하지 않고 점수대로 판정했습니다. 구멍이 대합치의 교합면 위에 있는지는 아래 구멍 위치 그림에서 확인해주세요.</div>` : '';
   return buildOverviewSection(a, sfx)
-    + antNote
     + buildProsthesisLocationSection(a, tctx, arch)
     + buildFindingsScorecard(a)
     + buildScopeBanner(a)
@@ -4121,6 +4125,7 @@ function renderResult(r, rxResult, branchInfo, wfOrder, ctx) {
   } else {
     // 파일 여러 개: 파일별 요약표 + 파일별 탭 (각 탭에 그 파일만의 판단 근거·상세)
     const hasSupp = judgments.some(j => j.supplementary);
+    const targetArchName = [...new Set(tctx.fdi.map(archOfFdi))].map(a => a === 'upper' ? '상악' : '하악').join('·');
     html += `<div class="section-title">스캔 파일별 판정 (${judgments.length}개)</div>
       <table class="sfs-table">
         <thead><tr><th>구분</th><th>파일</th><th>스캔 점수</th><th>판정</th></tr></thead>
@@ -4139,7 +4144,7 @@ function renderResult(r, rxResult, branchInfo, wfOrder, ctx) {
           }).join('')}
         </tbody>
       </table>
-      <div class="hint">종합 판정은 파일별 판정 중 가장 나쁜 결과를 따릅니다.${hasSupp ? ' 교합(바이트) 스캔은 상악·하악 스캔과 함께 올라온 경우 참고용으로만 보고 종합 판정에서 제외합니다.' : ''} 파일 줄이나 아래 탭을 누르면 파일별 상세를 볼 수 있습니다.</div>
+      <div class="hint">종합 판정은 파일별 판정 중 가장 나쁜 결과를 따릅니다.${judgments.some(j => j.refKind === 'bite') ? ' 교합(바이트) 스캔은 상악·하악 스캔과 함께 올라온 경우 참고용으로만 보고 종합 판정에서 제외합니다.' : ''}${judgments.some(j => j.refKind === 'antagonist') ? ' 입력한 치아가 있는 악궁의 반대편(대합) 스캔은 참고용으로만 보고 종합 판정에서 제외합니다.' : ''} 파일 줄이나 아래 탭을 누르면 파일별 상세를 볼 수 있습니다.</div>
 
       <div class="scan-tabs no-print" id="scanTabs">
         ${judgments.map((j, i) => {
@@ -4150,7 +4155,9 @@ function renderResult(r, rxResult, branchInfo, wfOrder, ctx) {
     judgments.forEach((j, i) => {
       const e = j.entry;
       const sfx = `_f${i}`;
-      const meta = j.supplementary
+      const meta = j.refKind === 'antagonist'
+        ? {cls:'ref', headline:'대합(반대 악궁) 스캔 — 참고용', sub:`입력한 보철 대상 치아(${tctx.fdi.map(n => toothLabel(n, tctx)).join(', ')}번)는 ${targetArchName}에 있고 이 파일은 반대편 악궁이라 종합 판정에서 제외했습니다. 이 파일만 따로 보면 ${j.rx.verdict}(리스크점수 ${j.rx.score})입니다. 대합치의 교합면에 문제가 없는지만 육안으로 확인해주세요.`}
+        : j.supplementary
         ? {cls:'ref', headline:'교합(바이트) 스캔 — 참고용', sub:'상악·하악 스캔과 함께 올라온 교합 스캔입니다. 맞물린 상태라 구멍·가림 지표로 품질을 판단할 수 없어 종합 판정에서 제외했습니다. 맞물림 위치만 육안으로 확인해주세요.'}
         : rxMetaOf(j.rx);
       html += `<div class="scan-panel ${i === startIdx ? 'active' : ''}" data-idx="${i}">
@@ -4163,7 +4170,7 @@ function renderResult(r, rxResult, branchInfo, wfOrder, ctx) {
           <div class="rx-verdict-headline">${meta.headline}</div>
           <div class="rx-verdict-sub">${meta.sub}</div>
         </div>
-        ${j.supplementary ? '' : buildRuleListHtml(j.rx)}
+        ${j.supplementary && j.refKind !== 'antagonist' ? '' : buildRuleListHtml(j.rx)}
         ${buildScanBodyHtml(j, tctx, orderNum, sfx)}
       </div>`;
     });
@@ -4187,7 +4194,7 @@ function renderResult(r, rxResult, branchInfo, wfOrder, ctx) {
     const a = j.entry && j.entry.status === 'ok' ? j.entry.analysis : null;
     if (!a || !a.triangles) return;
     const sfx = multi ? `_f${i}` : '';
-    const markers = j.supplementary ? [] : getDefectMarkers(a);
+    const markers = j.refKind === 'bite' ? [] : getDefectMarkers(a);
     const toothMarkers = j.supplementary ? [] : getProsthesisToothMarkers(a, tctx.fdi, j.entry.label);
     const canvas = document.getElementById('meshCanvas' + sfx);
     if (canvas) {
